@@ -1,212 +1,417 @@
 """
-Стратегии и фильтры качества сигналов.
+Стратегии + жёсткие фильтры + confluence (согласие нескольких стратегий).
 """
 
 from __future__ import annotations
-
-from dataclasses import dataclass, field
-from typing import List, Optional
-
-import numpy as np
 import pandas as pd
-
-from config import (
-    ADX_MIN,
-    EMA_FAST,
-    EMA_SLOW,
-    EMA_TREND,
-    MIN_CONFLUENCE,
-    RSI_OVERBOUGHT,
-    RSI_OVERSOLD,
-    VOLUME_MA_PERIOD,
-)
+import pandas_ta as ta
+from typing import Optional, Dict, Any, List, Tuple
+import config
 
 
-@dataclass
-class SignalResult:
-    symbol: str
-    timeframe: str
-    side: str  # LONG / SHORT
-    entry: float
-    sl: Optional[float] = None
-    tp1: Optional[float] = None
-    tp2: Optional[float] = None
-    confidence: int = 0
-    strategies: List[str] = field(default_factory=list)
-    should_signal: bool = False
-    reason: str = ""
-
-
-def calc_rsi(series: pd.Series, period: int = 14) -> pd.Series:
-    delta = series.diff()
-    gain = delta.where(delta > 0, 0.0).rolling(period).mean()
-    loss = (-delta.where(delta < 0, 0.0)).rolling(period).mean()
-    rs = gain / loss.replace(0, np.nan)
-    return 100 - (100 / (1 + rs))
-
-
-def calc_ema(series: pd.Series, span: int) -> pd.Series:
-    return series.ewm(span=span, adjust=False).mean()
-
-
-def calc_macd(series: pd.Series):
-    ema12 = calc_ema(series, 12)
-    ema26 = calc_ema(series, 26)
-    macd = ema12 - ema26
-    signal = calc_ema(macd, 9)
-    hist = macd - signal
-    return macd, signal, hist
-
-
-def calc_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
-    high, low, close = df["high"], df["low"], df["close"]
-    tr = pd.concat(
-        [
-            high - low,
-            (high - close.shift()).abs(),
-            (low - close.shift()).abs(),
-        ],
-        axis=1,
-    ).max(axis=1)
-    return tr.rolling(period).mean()
-
-
-def calc_adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
-    high, low, close = df["high"], df["low"], df["close"]
-    plus_dm = high.diff()
-    minus_dm = -low.diff()
-    plus_dm = plus_dm.where((plus_dm > minus_dm) & (plus_dm > 0), 0.0)
-    minus_dm = minus_dm.where((minus_dm > plus_dm) & (minus_dm > 0), 0.0)
-    tr = calc_atr(df, 1)
-    atr = tr.rolling(period).mean()
-    plus_di = 100 * (plus_dm.rolling(period).mean() / atr)
-    minus_di = 100 * (minus_dm.rolling(period).mean() / atr)
-    dx = (abs(plus_di - minus_di) / (plus_di + minus_di).replace(0, np.nan)) * 100
-    return dx.rolling(period).mean()
-
-
-def calc_supertrend(df: pd.DataFrame, period: int = 10, multiplier: float = 3.0):
-    atr = calc_atr(df, period)
-    hl2 = (df["high"] + df["low"]) / 2
-    upper = hl2 + multiplier * atr
-    lower = hl2 - multiplier * atr
-    st = pd.Series(index=df.index, dtype=float)
-    direction = pd.Series(index=df.index, dtype=int)
-    st.iloc[0] = upper.iloc[0]
-    direction.iloc[0] = 1
-    for i in range(1, len(df)):
-        if df["close"].iloc[i] > st.iloc[i - 1]:
-            direction.iloc[i] = 1
-        elif df["close"].iloc[i] < st.iloc[i - 1]:
-            direction.iloc[i] = -1
-        else:
-            direction.iloc[i] = direction.iloc[i - 1]
-        if direction.iloc[i] == 1:
-            st.iloc[i] = max(lower.iloc[i], st.iloc[i - 1]) if direction.iloc[i - 1] == 1 else lower.iloc[i]
-        else:
-            st.iloc[i] = min(upper.iloc[i], st.iloc[i - 1]) if direction.iloc[i - 1] == -1 else upper.iloc[i]
-    return st, direction
-
-
-def analyze_market(ohlcv: list, symbol: str, timeframe: str) -> Optional[SignalResult]:
-    if not ohlcv or len(ohlcv) < 60:
-        return None
-    df = pd.DataFrame(ohlcv, columns=["ts", "open", "high", "low", "close", "volume"])
-    close = df["close"]
-    volume = df["volume"]
-
-    ema_fast = calc_ema(close, EMA_FAST)
-    ema_slow = calc_ema(close, EMA_SLOW)
-    ema_trend = calc_ema(close, EMA_TREND)
-    rsi = calc_rsi(close)
-    macd, macd_sig, macd_hist = calc_macd(close)
-    atr = calc_atr(df)
-    adx = calc_adx(df)
-    st, st_dir = calc_supertrend(df)
-    vol_ma = volume.rolling(VOLUME_MA_PERIOD).mean()
-
-    i = -1
-    price = float(close.iloc[i])
-    atr_val = float(atr.iloc[i]) if not np.isnan(atr.iloc[i]) else price * 0.01
-    adx_val = float(adx.iloc[i]) if not np.isnan(adx.iloc[i]) else 0
-    rsi_val = float(rsi.iloc[i]) if not np.isnan(rsi.iloc[i]) else 50
-    vol_ok = float(volume.iloc[i]) > float(vol_ma.iloc[i]) * 0.8 if not np.isnan(vol_ma.iloc[i]) else True
-
-    long_votes = []
-    short_votes = []
-
-    # 1. EMA crossover
-    if ema_fast.iloc[i] > ema_slow.iloc[i] and ema_fast.iloc[i - 1] <= ema_slow.iloc[i - 1]:
-        long_votes.append("EMA_cross")
-    if ema_fast.iloc[i] < ema_slow.iloc[i] and ema_fast.iloc[i - 1] >= ema_slow.iloc[i - 1]:
-        short_votes.append("EMA_cross")
-
-    # 2. RSI + MACD
-    if rsi_val < RSI_OVERSOLD and macd_hist.iloc[i] > 0 and macd_hist.iloc[i - 1] <= 0:
-        long_votes.append("RSI_MACD")
-    if rsi_val > RSI_OVERBOUGHT and macd_hist.iloc[i] < 0 and macd_hist.iloc[i - 1] >= 0:
-        short_votes.append("RSI_MACD")
-
-    # 3. Supertrend flip
-    if st_dir.iloc[i] == 1 and st_dir.iloc[i - 1] == -1:
-        long_votes.append("Supertrend")
-    if st_dir.iloc[i] == -1 and st_dir.iloc[i - 1] == 1:
-        short_votes.append("Supertrend")
-
-    # 4. EMA + RSI trend pullback
-    if price > ema_trend.iloc[i] and ema_fast.iloc[i] > ema_slow.iloc[i] and 40 < rsi_val < 55:
-        long_votes.append("EMA_RSI")
-    if price < ema_trend.iloc[i] and ema_fast.iloc[i] < ema_slow.iloc[i] and 45 < rsi_val < 60:
-        short_votes.append("EMA_RSI")
-
-    # Trend filter
-    trend_long_ok = price > float(ema_trend.iloc[i])
-    trend_short_ok = price < float(ema_trend.iloc[i])
-
-    # ADX filter (avoid flat)
-    adx_ok = adx_val >= ADX_MIN
-
-    side = None
-    votes = []
-    if len(long_votes) >= MIN_CONFLUENCE and trend_long_ok and adx_ok and vol_ok:
-        side = "LONG"
-        votes = long_votes
-    elif len(short_votes) >= MIN_CONFLUENCE and trend_short_ok and adx_ok and vol_ok:
-        side = "SHORT"
-        votes = short_votes
-
-    if not side:
-        return SignalResult(
-            symbol=symbol,
-            timeframe=timeframe,
-            side="",
-            entry=price,
-            should_signal=False,
-            reason="no confluence / filters",
-        )
-
-    # SL / TP via ATR
-    if side == "LONG":
-        sl = price - 1.5 * atr_val
-        tp1 = price + 2.0 * atr_val
-        tp2 = price + 3.5 * atr_val
-    else:
-        sl = price + 1.5 * atr_val
-        tp1 = price - 2.0 * atr_val
-        tp2 = price - 3.5 * atr_val
-
-    confidence = min(4, len(votes) + (1 if adx_val > 25 else 0))
-
-    return SignalResult(
-        symbol=symbol,
-        timeframe=timeframe,
-        side=side,
-        entry=round(price, 4 if price < 1000 else 2),
-        sl=round(sl, 4 if price < 1000 else 2),
-        tp1=round(tp1, 4 if price < 1000 else 2),
-        tp2=round(tp2, 4 if price < 1000 else 2),
-        confidence=confidence,
-        strategies=votes,
-        should_signal=True,
-        reason="confluence ok",
+def prepare_dataframe(ohlcv: list) -> pd.DataFrame:
+    df = pd.DataFrame(
+        ohlcv,
+        columns=["timestamp", "open", "high", "low", "close", "volume"],
     )
+    df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms")
+    df = df.set_index("timestamp")
+
+    df["ema_fast"] = ta.ema(df["close"], length=config.EMA_FAST)
+    df["ema_slow"] = ta.ema(df["close"], length=config.EMA_SLOW)
+    df["ema_trend"] = ta.ema(df["close"], length=config.EMA_TREND)
+    df["rsi"] = ta.rsi(df["close"], length=config.RSI_PERIOD)
+
+    macd = ta.macd(
+        df["close"],
+        fast=config.MACD_FAST,
+        slow=config.MACD_SLOW,
+        signal=config.MACD_SIGNAL,
+    )
+    if macd is not None:
+        df = df.join(macd)
+
+    st = ta.supertrend(
+        df["high"], df["low"], df["close"],
+        length=config.SUPERTREND_PERIOD,
+        multiplier=config.SUPERTREND_MULTIPLIER,
+    )
+    if st is not None:
+        df = df.join(st)
+
+    df["atr"] = ta.atr(df["high"], df["low"], df["close"], length=config.ATR_PERIOD)
+
+    adx = ta.adx(df["high"], df["low"], df["close"], length=config.ADX_PERIOD)
+    if adx is not None:
+        df = df.join(adx)
+
+    bb = ta.bbands(df["close"], length=config.BB_PERIOD, std=config.BB_STD)
+    if bb is not None:
+        df = df.join(bb)
+
+    stoch = ta.stochrsi(df["close"], length=config.STOCH_RSI_PERIOD)
+    if stoch is not None:
+        df = df.join(stoch)
+
+    df["vol_ma"] = df["volume"].rolling(20).mean()
+    df["mom"] = df["close"].pct_change(5)
+    return df.dropna(subset=["ema_fast", "ema_slow", "rsi", "atr"])
+
+
+def _last_two(df: pd.DataFrame):
+    if len(df) < 2:
+        return None, None
+    return df.iloc[-2], df.iloc[-1]
+
+
+def get_market_regime(df: pd.DataFrame) -> str:
+    if len(df) < 5:
+        return "flat"
+    curr = df.iloc[-1]
+    adx_col = next((c for c in df.columns if str(c).startswith("ADX_")), None)
+    adx = float(curr[adx_col]) if adx_col and pd.notna(curr.get(adx_col)) else 0
+    price = float(curr["close"])
+    ema200 = float(curr["ema_trend"]) if pd.notna(curr.get("ema_trend")) else price
+
+    if adx < config.ADX_TREND_MIN:
+        return "flat"
+    if price > ema200:
+        return "trend_up"
+    return "trend_down"
+
+
+def get_adx_value(df: pd.DataFrame) -> float:
+    if len(df) < 1:
+        return 0.0
+    adx_col = next((c for c in df.columns if str(c).startswith("ADX_")), None)
+    if not adx_col:
+        return 0.0
+    val = df.iloc[-1].get(adx_col)
+    return float(val) if pd.notna(val) else 0.0
+
+
+def passes_quality_filters(df: pd.DataFrame, side: str, strict: bool = False) -> Tuple[bool, str]:
+    if len(df) < 5:
+        return False, "мало данных"
+
+    curr = df.iloc[-1]
+    regime = get_market_regime(df)
+    adx = get_adx_value(df)
+
+    if config.SKIP_FLAT_MARKET and regime == "flat":
+        return False, "флэт (ADX низкий)"
+
+    if config.REQUIRE_TREND_FILTER or strict:
+        if side == "LONG" and regime != "trend_up":
+            return False, "нет бычьего тренда"
+        if side == "SHORT" and regime != "trend_down":
+            return False, "нет медвежьего тренда"
+
+    if config.MIN_VOLUME_RATIO > 0:
+        vol = float(curr["volume"])
+        vol_ma = float(curr["vol_ma"]) if pd.notna(curr.get("vol_ma")) else 0
+        if vol_ma > 0 and vol < vol_ma * config.MIN_VOLUME_RATIO:
+            return False, "слабый объём"
+
+    min_adx = config.ADX_STRONG if (config.HIGH_CONFIDENCE_ONLY or strict) else config.ADX_TREND_MIN
+    if adx < min_adx:
+        return False, f"ADX {adx:.0f} < {min_adx}"
+
+    return True, ""
+
+
+def signal_ema_crossover(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
+    prev, curr = _last_two(df)
+    if prev is None:
+        return None
+    fp, sp = prev["ema_fast"], prev["ema_slow"]
+    fc, sc = curr["ema_fast"], curr["ema_slow"]
+    if fp <= sp and fc > sc:
+        return {
+            "strategy": "EMA Crossover",
+            "side": "LONG",
+            "price": float(curr["close"]),
+            "reason": f"EMA{config.EMA_FAST} пересекла EMA{config.EMA_SLOW} снизу вверх",
+            "extra": {"ema_fast": round(float(fc), 2), "ema_slow": round(float(sc), 2)},
+        }
+    if fp >= sp and fc < sc:
+        return {
+            "strategy": "EMA Crossover",
+            "side": "SHORT",
+            "price": float(curr["close"]),
+            "reason": f"EMA{config.EMA_FAST} пересекла EMA{config.EMA_SLOW} сверху вниз",
+            "extra": {"ema_fast": round(float(fc), 2), "ema_slow": round(float(sc), 2)},
+        }
+    return None
+
+
+def signal_rsi_macd(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
+    prev, curr = _last_two(df)
+    if prev is None:
+        return None
+    hist_col = next((c for c in df.columns if str(c).startswith("MACDh_")), None)
+    if hist_col is None:
+        return None
+    rp, rc = float(prev["rsi"]), float(curr["rsi"])
+    hp, hc = float(prev[hist_col]), float(curr[hist_col])
+    if rp < config.RSI_OVERSOLD and rc >= config.RSI_OVERSOLD and hc > hp:
+        return {
+            "strategy": "RSI + MACD",
+            "side": "LONG",
+            "price": float(curr["close"]),
+            "reason": f"RSI из перепроданности ({rc:.1f}) + MACD вверх",
+            "extra": {"rsi": round(rc, 1), "macd_hist": round(hc, 4)},
+        }
+    if rp > config.RSI_OVERBOUGHT and rc <= config.RSI_OVERBOUGHT and hc < hp:
+        return {
+            "strategy": "RSI + MACD",
+            "side": "SHORT",
+            "price": float(curr["close"]),
+            "reason": f"RSI из перекупленности ({rc:.1f}) + MACD вниз",
+            "extra": {"rsi": round(rc, 1), "macd_hist": round(hc, 4)},
+        }
+    return None
+
+
+def signal_supertrend(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
+    prev, curr = _last_two(df)
+    if prev is None:
+        return None
+    dir_col = next((c for c in df.columns if str(c).startswith("SUPERTd_")), None)
+    if dir_col is None:
+        return None
+    dp, dc = int(prev[dir_col]), int(curr[dir_col])
+    if dp == -1 and dc == 1:
+        return {
+            "strategy": "Supertrend",
+            "side": "LONG",
+            "price": float(curr["close"]),
+            "reason": "Supertrend → бычий",
+            "extra": {"supertrend_dir": dc},
+        }
+    if dp == 1 and dc == -1:
+        return {
+            "strategy": "Supertrend",
+            "side": "SHORT",
+            "price": float(curr["close"]),
+            "reason": "Supertrend → медвежий",
+            "extra": {"supertrend_dir": dc},
+        }
+    return None
+
+
+def signal_ema_rsi_combo(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
+    prev, curr = _last_two(df)
+    if prev is None:
+        return None
+    price = float(curr["close"])
+    ef, es = float(curr["ema_fast"]), float(curr["ema_slow"])
+    rp, rc = float(prev["rsi"]), float(curr["rsi"])
+    if price > ef > es and rp <= 50 < rc:
+        return {
+            "strategy": "EMA + RSI Combo",
+            "side": "LONG",
+            "price": price,
+            "reason": "Цена выше EMA9/21 + RSI через 50 вверх",
+            "extra": {"rsi": round(rc, 1), "ema_fast": round(ef, 2)},
+        }
+    if price < ef < es and rp >= 50 > rc:
+        return {
+            "strategy": "EMA + RSI Combo",
+            "side": "SHORT",
+            "price": price,
+            "reason": "Цена ниже EMA9/21 + RSI через 50 вниз",
+            "extra": {"rsi": round(rc, 1), "ema_fast": round(ef, 2)},
+        }
+    return None
+
+
+def signal_bollinger(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
+    prev, curr = _last_two(df)
+    if prev is None:
+        return None
+    lower = next((c for c in df.columns if str(c).startswith("BBL_")), None)
+    upper = next((c for c in df.columns if str(c).startswith("BBU_")), None)
+    if not lower or not upper:
+        return None
+    price_p, price_c = float(prev["close"]), float(curr["close"])
+    low_p, low_c = float(prev[lower]), float(curr[lower])
+    up_p, up_c = float(prev[upper]), float(curr[upper])
+    if price_p <= low_p and price_c > low_c and price_c > price_p:
+        return {
+            "strategy": "Bollinger Bounce",
+            "side": "LONG",
+            "price": price_c,
+            "reason": "Отбой от нижней полосы Боллинджера",
+            "extra": {"bb_lower": round(low_c, 2), "bb_upper": round(up_c, 2)},
+        }
+    if price_p >= up_p and price_c < up_c and price_c < price_p:
+        return {
+            "strategy": "Bollinger Bounce",
+            "side": "SHORT",
+            "price": price_c,
+            "reason": "Отбой от верхней полосы Боллинджера",
+            "extra": {"bb_lower": round(low_c, 2), "bb_upper": round(up_c, 2)},
+        }
+    return None
+
+
+def signal_stoch_rsi(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
+    prev, curr = _last_two(df)
+    if prev is None:
+        return None
+    k_col = next((c for c in df.columns if "STOCHRSIk" in str(c) or str(c).startswith("STOCHRSIk")), None)
+    if not k_col:
+        return None
+    kp, kc = float(prev[k_col]), float(curr[k_col])
+    if kp < config.STOCH_OVERSOLD and kc > kp and kc >= config.STOCH_OVERSOLD:
+        return {
+            "strategy": "Stoch RSI",
+            "side": "LONG",
+            "price": float(curr["close"]),
+            "reason": f"StochRSI выход из перепроданности ({kc:.1f})",
+            "extra": {"stoch_k": round(kc, 1)},
+        }
+    if kp > config.STOCH_OVERBOUGHT and kc < kp and kc <= config.STOCH_OVERBOUGHT:
+        return {
+            "strategy": "Stoch RSI",
+            "side": "SHORT",
+            "price": float(curr["close"]),
+            "reason": f"StochRSI выход из перекупленности ({kc:.1f})",
+            "extra": {"stoch_k": round(kc, 1)},
+        }
+    return None
+
+
+def signal_volume_momentum(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
+    prev, curr = _last_two(df)
+    if prev is None or len(df) < 10:
+        return None
+    = float(curr["volume"])
+    vol_ma = float(curr["vol_ma"]) if pd.notna(curr.get("vol_ma")) else 0
+    mom = float(curr["mom"]) if pd.notna(curr.get("mom")) else 0
+    price = float(curr["close"])
+    ef = float(curr["ema_fast"])
+    if vol_ma <= 0:
+        return None
+    if vol > vol_ma * 1.4 and mom > 0.004 and price > ef:
+        return {
+            "strategy": "Volume Momentum",
+            "side": "LONG",
+            "price": price,
+            "reason": f"Всплеск объёма + импульс вверх ({mom*100:.2f}%)",
+            "extra": {"vol_ratio": round(vol / vol_ma, 2), "mom_pct": round(mom * 100, 2)},
+        }
+    if vol > vol_ma * 1.4 and mom < -0.004 and price < ef:
+        return {
+            "strategy": "Volume Momentum",
+            "side": "SHORT",
+            "price": price,
+            "reason": f"Всплеск объёма + импульс вниз ({mom*100:.2f}%)",
+            "extra": {"vol_ratio": round(vol / vol_ma, 2), "mom_pct": round(mom * 100, 2)},
+        }
+    return None
+
+
+def _collect_raw(df: pd.DataFrame) -> List[Dict[str, Any]]:
+    raw = []
+    for enabler, fn in [
+        ("ema_crossover", signal_ema_crossover),
+        ("rsi_macd", signal_rsi_macd),
+        ("supertrend", signal_supertrend),
+        ("ema_rsi_combo", signal_ema_rsi_combo),
+        ("bollinger", signal_bollinger),
+        ("stoch_rsi", signal_stoch_rsi),
+        ("volume_momentum", signal_volume_momentum),
+    ]:
+        if config.STRATEGIES.get(enabler):
+            try:
+                s = fn(df)
+                if s:
+                    raw.append(s)
+            except Exception:
+                continue
+    return raw
+
+
+def get_all_signals(df: pd.DataFrame, strict: bool = False) -> List[Dict[str, Any]]:
+    raw = _collect_raw(df)
+    if not raw:
+        return []
+
+    atr_val = None
+    if "atr" in df.columns and len(df) > 0:
+        try:
+            atr_val = float(df["atr"].iloc[-1])
+        except Exception:
+            pass
+
+    regime = get_market_regime(df)
+    adx = get_adx_value(df)
+    min_agree = max(config.MIN_STRATEGIES_AGREE, 3 if strict else config.MIN_STRATEGIES_AGREE)
+
+    long_sigs = [s for s in raw if s["side"] == "LONG"]
+    short_sigs = [s for s in raw if s["side"] == "SHORT"]
+    candidates: List[Dict[str, Any]] = []
+
+    def build_confluence(side_sigs: List[Dict], side: str) -> Optional[Dict]:
+        if len(side_sigs) < min_agree:
+            return None
+        ok, why = passes_quality_filters(df, side, strict=strict)
+        if not ok:
+            return None
+        names = [s["strategy"] for s in side_sigs]
+        reasons = [s["reason"] for s in side_sigs]
+        strength = "СИЛЬНЫЙ" if len(side_sigs) >= 3 or adx >= config.ADX_STRONG else "СРЕДНИЙ"
+        if (config.HIGH_CONFIDENCE_ONLY or strict) and strength != "СИЛЬНЫЙ":
+            if not (len(side_sigs) >= 2 and adx >= config.ADX_STRONG):
+                return None
+            strength = "СИЛЬНЫЙ"
+        extra = {}
+        for s in side_sigs:
+            extra.update(s.get("extra") or {})
+        extra["strategies_count"] = len(side_sigs)
+        extra["adx"] = round(adx, 1)
+        return {
+            "strategy": " + ".join(names),
+            "side": side,
+            "price": float(side_sigs[0]["price"]),
+            "reason": " | ".join(reasons),
+            "extra": extra,
+            "atr": atr_val,
+            "regime": regime,
+            "strength": strength,
+            "confluence": len(side_sigs),
+        }
+
+    for group, side in ((long_sigs, "LONG"), (short_sigs, "SHORT")):
+        c = build_confluence(group, side)
+        if c:
+            candidates.append(c)
+
+    if min_agree <= 1 and not candidates:
+        for s in raw:
+            ok, _ = passes_quality_filters(df, s["side"], strict=strict)
+            if not ok:
+                continue
+            if atr_val:
+                s["atr"] = atr_val
+            s["regime"] = regime
+            s["strength"] = "СРЕДНИЙ"
+            s["confluence"] = 1
+            candidates.append(s)
+
+    return candidates
+
+
+def get_trend_bias(df_htf: pd.DataFrame) -> Optional[str]:
+    regime = get_market_regime(df_htf)
+    if regime == "trend_up":
+        return "LONG"
+    if regime == "trend_down":
+        return "SHORT"
+    return None
+
+
+def list_strategies() -> List[str]:
+    return [k for k, v in config.STRATEGIES.items() if v]
