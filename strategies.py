@@ -1,7 +1,4 @@
-"""
-Strategies + hard filters + confluence (multiple strategies agree).
-"""
-
+"""Strategies + hard filters + confluence."""
 from __future__ import annotations
 import pandas as pd
 import pandas_ta as ta
@@ -10,41 +7,23 @@ import config
 
 
 def prepare_dataframe(ohlcv: list) -> pd.DataFrame:
-    df = pd.DataFrame(
-        ohlcv,
-        columns=["timestamp", "open", "high", "low", "close", "volume"],
-    )
+    df = pd.DataFrame(ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"])
     df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms")
     df = df.set_index("timestamp")
-
     df["ema_fast"] = ta.ema(df["close"], length=config.EMA_FAST)
     df["ema_slow"] = ta.ema(df["close"], length=config.EMA_SLOW)
     df["ema_trend"] = ta.ema(df["close"], length=config.EMA_TREND)
     df["rsi"] = ta.rsi(df["close"], length=config.RSI_PERIOD)
-
-    macd = ta.macd(
-        df["close"],
-        fast=config.MACD_FAST,
-        slow=config.MACD_SLOW,
-        signal=config.MACD_SIGNAL,
-    )
+    macd = ta.macd(df["close"], fast=config.MACD_FAST, slow=config.MACD_SLOW, signal=config.MACD_SIGNAL)
     if macd is not None:
         df = df.join(macd)
-
-    st = ta.supertrend(
-        df["high"], df["low"], df["close"],
-        length=config.SUPERTREND_PERIOD,
-        multiplier=config.SUPERTREND_MULTIPLIER,
-    )
+    st = ta.supertrend(df["high"], df["low"], df["close"], length=config.SUPERTREND_PERIOD, multiplier=config.SUPERTREND_MULTIPLIER)
     if st is not None:
         df = df.join(st)
-
     df["atr"] = ta.atr(df["high"], df["low"], df["close"], length=config.ATR_PERIOD)
-
     adx = ta.adx(df["high"], df["low"], df["close"], length=config.ADX_PERIOD)
     if adx is not None:
         df = df.join(adx)
-
     df["vol_ma"] = df["volume"].rolling(20).mean()
     return df.dropna(subset=["ema_fast", "ema_slow", "rsi", "atr"])
 
@@ -63,7 +42,6 @@ def get_market_regime(df: pd.DataFrame) -> str:
     adx = float(curr[adx_col]) if adx_col and pd.notna(curr.get(adx_col)) else 0
     price = float(curr["close"])
     ema200 = float(curr["ema_trend"]) if pd.notna(curr.get("ema_trend")) else price
-
     if adx < config.ADX_TREND_MIN:
         return "flat"
     if price > ema200:
@@ -83,30 +61,24 @@ def get_adx_value(df: pd.DataFrame) -> float:
 
 def passes_quality_filters(df: pd.DataFrame, side: str) -> Tuple[bool, str]:
     if len(df) < 5:
-        return False, "malo dannyh"
-
+        return False, "few data"
     curr = df.iloc[-1]
     regime = get_market_regime(df)
     adx = get_adx_value(df)
-
     if config.SKIP_FLAT_MARKET and regime == "flat":
-        return False, "flat (ADX low)"
-
+        return False, "flat"
     if config.REQUIRE_TREND_FILTER:
         if side == "LONG" and regime != "trend_up":
-            return False, "no bullish trend"
+            return False, "no uptrend"
         if side == "SHORT" and regime != "trend_down":
-            return False, "no bearish trend"
-
+            return False, "no downtrend"
     if config.MIN_VOLUME_RATIO > 0:
         vol = float(curr["volume"])
         vol_ma = float(curr["vol_ma"]) if pd.notna(curr.get("vol_ma")) else 0
         if vol_ma > 0 and vol < vol_ma * config.MIN_VOLUME_RATIO:
             return False, "weak volume"
-
     if config.HIGH_CONFIDENCE_ONLY and adx < config.ADX_STRONG:
         return False, f"ADX {adx:.0f} < {config.ADX_STRONG}"
-
     return True, ""
 
 
@@ -117,21 +89,13 @@ def signal_ema_crossover(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
     fp, sp = prev["ema_fast"], prev["ema_slow"]
     fc, sc = curr["ema_fast"], curr["ema_slow"]
     if fp <= sp and fc > sc:
-        return {
-            "strategy": "EMA Crossover",
-            "side": "LONG",
-            "price": float(curr["close"]),
-            "reason": f"EMA{config.EMA_FAST} crossed EMA{config.EMA_SLOW} up",
-            "extra": {"ema_fast": round(float(fc), 2), "ema_slow": round(float(sc), 2)},
-        }
+        return {"strategy": "EMA Crossover", "side": "LONG", "price": float(curr["close"]),
+                "reason": f"EMA{config.EMA_FAST} crossed EMA{config.EMA_SLOW} up",
+                "extra": {"ema_fast": round(float(fc), 2), "ema_slow": round(float(sc), 2)}}
     if fp >= sp and fc < sc:
-        return {
-            "strategy": "EMA Crossover",
-            "side": "SHORT",
-            "price": float(curr["close"]),
-            "reason": f"EMA{config.EMA_FAST} crossed EMA{config.EMA_SLOW} down",
-            "extra": {"ema_fast": round(float(fc), 2), "ema_slow": round(float(sc), 2)},
-        }
+        return {"strategy": "EMA Crossover", "side": "SHORT", "price": float(curr["close"]),
+                "reason": f"EMA{config.EMA_FAST} crossed EMA{config.EMA_SLOW} down",
+                "extra": {"ema_fast": round(float(fc), 2), "ema_slow": round(float(sc), 2)}}
     return None
 
 
@@ -145,21 +109,13 @@ def signal_rsi_macd(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
     rp, rc = float(prev["rsi"]), float(curr["rsi"])
     hp, hc = float(prev[hist_col]), float(curr[hist_col])
     if rp < config.RSI_OVERSOLD and rc >= config.RSI_OVERSOLD and hc > hp:
-        return {
-            "strategy": "RSI + MACD",
-            "side": "LONG",
-            "price": float(curr["close"]),
-            "reason": f"RSI from oversold ({rc:.1f}) + MACD up",
-            "extra": {"rsi": round(rc, 1), "macd_hist": round(hc, 4)},
-        }
+        return {"strategy": "RSI + MACD", "side": "LONG", "price": float(curr["close"]),
+                "reason": f"RSI exit oversold ({rc:.1f}) + MACD up",
+                "extra": {"rsi": round(rc, 1), "macd_hist": round(hc, 4)}}
     if rp > config.RSI_OVERBOUGHT and rc <= config.RSI_OVERBOUGHT and hc < hp:
-        return {
-            "strategy": "RSI + MACD",
-            "side": "SHORT",
-            "price": float(curr["close"]),
-            "reason": f"RSI from overbought ({rc:.1f}) + MACD down",
-            "extra": {"rsi": round(rc, 1), "macd_hist": round(hc, 4)},
-        }
+        return {"strategy": "RSI + MACD", "side": "SHORT", "price": float(curr["close"]),
+                "reason": f"RSI exit overbought ({rc:.1f}) + MACD down",
+                "extra": {"rsi": round(rc, 1), "macd_hist": round(hc, 4)}}
     return None
 
 
@@ -172,21 +128,11 @@ def signal_supertrend(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
         return None
     dp, dc = int(prev[dir_col]), int(curr[dir_col])
     if dp == -1 and dc == 1:
-        return {
-            "strategy": "Supertrend",
-            "side": "LONG",
-            "price": float(curr["close"]),
-            "reason": "Supertrend bullish",
-            "extra": {"supertrend_dir": dc},
-        }
+        return {"strategy": "Supertrend", "side": "LONG", "price": float(curr["close"]),
+                "reason": "Supertrend bullish", "extra": {"supertrend_dir": dc}}
     if dp == 1 and dc == -1:
-        return {
-            "strategy": "Supertrend",
-            "side": "SHORT",
-            "price": float(curr["close"]),
-            "reason": "Supertrend bearish",
-            "extra": {"supertrend_dir": dc},
-        }
+        return {"strategy": "Supertrend", "side": "SHORT", "price": float(curr["close"]),
+                "reason": "Supertrend bearish", "extra": {"supertrend_dir": dc}}
     return None
 
 
@@ -198,21 +144,13 @@ def signal_ema_rsi_combo(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
     ef, es = float(curr["ema_fast"]), float(curr["ema_slow"])
     rp, rc = float(prev["rsi"]), float(curr["rsi"])
     if price > ef > es and rp <= 50 < rc:
-        return {
-            "strategy": "EMA + RSI Combo",
-            "side": "LONG",
-            "price": price,
-            "reason": "Price above EMA9/21 + RSI crossed 50 up",
-            "extra": {"rsi": round(rc, 1), "ema_fast": round(ef, 2)},
-        }
+        return {"strategy": "EMA + RSI Combo", "side": "LONG", "price": price,
+                "reason": "Price above EMA9/21 + RSI cross 50 up",
+                "extra": {"rsi": round(rc, 1), "ema_fast": round(ef, 2)}}
     if price < ef < es and rp >= 50 > rc:
-        return {
-            "strategy": "EMA + RSI Combo",
-            "side": "SHORT",
-            "price": price,
-            "reason": "Price below EMA9/21 + RSI crossed 50 down",
-            "extra": {"rsi": round(rc, 1), "ema_fast": round(ef, 2)},
-        }
+        return {"strategy": "EMA + RSI Combo", "side": "SHORT", "price": price,
+                "reason": "Price below EMA9/21 + RSI cross 50 down",
+                "extra": {"rsi": round(rc, 1), "ema_fast": round(ef, 2)}}
     return None
 
 
@@ -235,20 +173,16 @@ def get_all_signals(df: pd.DataFrame) -> List[Dict[str, Any]]:
     raw = _collect_raw(df)
     if not raw:
         return []
-
     atr_val = None
     if "atr" in df.columns and len(df) > 0:
         try:
             atr_val = float(df["atr"].iloc[-1])
         except Exception:
             pass
-
     regime = get_market_regime(df)
     adx = get_adx_value(df)
-
     long_sigs = [s for s in raw if s["side"] == "LONG"]
     short_sigs = [s for s in raw if s["side"] == "SHORT"]
-
     candidates: List[Dict[str, Any]] = []
 
     def build_confluence(side_sigs: List[Dict], side: str) -> Optional[Dict]:
@@ -277,7 +211,7 @@ def get_all_signals(df: pd.DataFrame) -> List[Dict[str, Any]]:
             "extra": extra,
             "atr": atr_val,
             "regime": regime,
-            "strength": "СИЛЬНЫЙ" if strength == "STRONG" else "СРЕДНИЙ",
+            "strength": strength,
             "confluence": len(side_sigs),
         }
 
@@ -294,10 +228,9 @@ def get_all_signals(df: pd.DataFrame) -> List[Dict[str, Any]]:
             if atr_val:
                 s["atr"] = atr_val
             s["regime"] = regime
-            s["strength"] = "СРЕДНИЙ"
+            s["strength"] = "MEDIUM"
             s["confluence"] = 1
             candidates.append(s)
-
     return candidates
 
 
