@@ -7,7 +7,7 @@ Telegram-бот сигналов BTC/USDT и ETH/USDT.
 - Сигналы LONG/SHORT с направлением рынка **ВВЕРХ / ВНИЗ**
 - Фото-график к каждому сигналу (свечи, EMA, RSI, вход, SL, TP, стрелка направления)
 - Точка входа + точки выхода (TP1/TP2) + Stop-Loss
-- High Confidence: ≥2 стратегии, MTF 15m+1h, тренд EMA200, ADX, объём
+- High Confidence: ≥2 стратегии, тренд EMA200, ADX, объём
 - Размер позиции под риск % от депозита
 - Кнопки, настройки, статистика, пауза
 - Готов к Railway и локальному запуску
@@ -39,15 +39,15 @@ python bot.py
 2. **New Project** → **Deploy from GitHub** (этот репозиторий)
 3. Railway подхватит `Dockerfile`
 4. В **Variables** добавь:
-   - `TELEGRAM_TOKEN` = токен бота
+   - `TELEGRAM_TOKEN` = токен бота от @BotFather
    - `TELEGRAM_CHAT_ID` = твой chat_id
-5. Deploy → в логах: `Application started`
+5. Deploy → смотри логи: должно быть `Bot starting...` / `Application started`
 6. Напиши боту `/start`
 
 ### Важно для Railway
 
-- Тип сервиса: **worker** (не web) — бот на polling
-- Переменные только через Variables, файл `.env` не заливать
+- Тип сервиса: **worker** (не web) — бот на polling, HTTP-порт не нужен
+- Переменные только через Variables, файл `.env` на сервер не заливать
 
 ## Команды бота
 
@@ -66,6 +66,7 @@ python bot.py
 ## Файлы
 
 - `bot.py` — основной код
+- `charting.py` — графики и формат сигналов
 - `strategies.py` — стратегии и фильтры
 - `config.py` — параметры
 - `user_settings.py` — личные настройки

@@ -1,54 +1,63 @@
-"""Персональные настройки пользователя (депозит, риск, фильтры)."""
+"""
+Пользовательские настройки (депозит, риск, пауза).
+"""
+
 from __future__ import annotations
+
 import json
 from pathlib import Path
 from typing import Any, Dict
-import config
+
+from config import RISK_PERCENT
 
 SETTINGS_FILE = Path("user_settings.json")
 
-DEFAULTS = {
-    "deposit": config.DEFAULT_DEPOSIT_USDT,
-    "risk_percent": config.RISK_PERCENT,
-    "mtf": config.REQUIRE_MTF_CONFIRM,
-    "trend_filter": config.REQUIRE_TREND_FILTER,
-    "skip_flat": config.SKIP_FLAT_MARKET,
-    "high_confidence": config.HIGH_CONFIDENCE_ONLY,
-    "min_strategies": config.MIN_STRATEGIES_AGREE,
-    "pairs": list(config.SYMBOLS),
-    "paused": False,
-}
 
+class UserSettings:
+    def __init__(self) -> None:
+        self._data: Dict[str, Any] = {
+            "deposit": 1000.0,
+            "risk": RISK_PERCENT,
+            "paused": False,
+            "pairs": {"BTC/USDT": True, "ETH/USDT": True},
+        }
+        self._load()
 
-def load() -> Dict[str, Any]:
-    if not SETTINGS_FILE.exists():
-        return dict(DEFAULTS)
-    try:
-        data = json.loads(SETTINGS_FILE.read_text())
-        out = dict(DEFAULTS)
-        out.update(data)
-        return out
-    except Exception:
-        return dict(DEFAULTS)
+    def _load(self) -> None:
+        if SETTINGS_FILE.exists():
+            try:
+                data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+                self._data.update(data)
+            except Exception:
+                pass
 
+    def _save(self) -> None:
+        try:
+            SETTINGS_FILE.write_text(json.dumps(self._data, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
 
-def save(data: Dict[str, Any]):
-    SETTINGS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+    def get_deposit(self) -> float:
+        return float(self._data.get("deposit", 1000.0))
 
+    def set_deposit(self, value: float) -> None:
+        self._data["deposit"] = max(0.0, float(value))
+        self._save()
 
-def get(key: str, default=None):
-    return load().get(key, default if default is not None else DEFAULTS.get(key))
+    def get_risk(self) -> float:
+        return float(self._data.get("risk", RISK_PERCENT))
 
+    def set_risk(self, value: float) -> None:
+        self._data["risk"] = max(0.1, min(5.0, float(value)))
+        self._save()
 
-def set_key(key: str, value: Any):
-    data = load()
-    data[key] = value
-    save(data)
-    return data
+    def is_paused(self) -> bool:
+        return bool(self._data.get("paused", False))
 
+    def toggle_pause(self) -> None:
+        self._data["paused"] = not self.is_paused()
+        self._save()
 
-def toggle(key: str) -> bool:
-    data = load()
-    data[key] = not bool(data.get(key, DEFAULTS.get(key)))
-    save(data)
-    return bool(data[key])
+    def is_pair_enabled(self, symbol: str) -> bool:
+        pairs = self._data.get("pairs", {})
+        return bool(pairs.get(symbol, True))
