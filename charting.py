@@ -15,11 +15,11 @@ import user_settings
 
 
 def create_chart(df: pd.DataFrame, symbol: str, timeframe: str, signal: dict) -> io.BytesIO:
-    """График с явным направлением рынка ВВЕРХ / ВНИЗ и точками входа/выхода."""
+    """Grafik s napravleniem VVVERH / VNIZ."""
     plot_df = df.tail(60).copy()
     side = signal.get("side", "LONG")
     is_long = side == "LONG"
-    direction_ru = "ВВЕРХ ▲" if is_long else "ВНИЗ ▼"
+    direction_ru = "VVVERH" if is_long else "VNIZ"
     direction_color = "#00e676" if is_long else "#ff1744"
     pc = direction_color
 
@@ -33,14 +33,7 @@ def create_chart(df: pd.DataFrame, symbol: str, timeframe: str, signal: dict) ->
     x = list(range(len(plot_df)))
     colors = ["#00c853" if c >= o else "#ff1744" for o, c in zip(plot_df["open"], plot_df["close"])]
     ax1.vlines(x, plot_df["low"], plot_df["high"], color="#555", linewidth=0.8, alpha=0.7)
-    ax1.bar(
-        x,
-        plot_df["close"] - plot_df["open"],
-        bottom=plot_df["open"],
-        color=colors,
-        width=0.7,
-        alpha=0.9,
-    )
+    ax1.bar(x, plot_df["close"] - plot_df["open"], bottom=plot_df["open"], color=colors, width=0.7, alpha=0.9)
 
     if "ema_fast" in plot_df.columns:
         ax1.plot(x, plot_df["ema_fast"], color="#ffd600", linewidth=1.2, label=f"EMA{config.EMA_FAST}")
@@ -61,69 +54,47 @@ def create_chart(df: pd.DataFrame, symbol: str, timeframe: str, signal: dict) ->
         ax1.axhline(sl, color="#ff1744", linestyle="--", linewidth=1.2, alpha=0.9, label=f"SL {sl:.0f}")
         ax1.axhline(tp1, color="#00e676", linestyle="--", linewidth=1.2, alpha=0.9, label=f"TP1 {tp1:.0f}")
         ax1.axhline(tp2, color="#69f0ae", linestyle=":", linewidth=1.2, alpha=0.85, label=f"TP2 {tp2:.0f}")
-        ax1.annotate(
-            "",
-            xy=(len(plot_df) - 1, tp1),
-            xytext=(len(plot_df) - 1, price),
-            arrowprops=dict(arrowstyle="->", color=pc, lw=2.5),
-        )
+        ax1.annotate("", xy=(len(plot_df) - 1, tp1), xytext=(len(plot_df) - 1, price),
+                     arrowprops=dict(arrowstyle="->", color=direction_color, lw=2.2))
 
-    ax1.axhline(price, color=pc, linestyle="-", linewidth=1.8, alpha=0.95, label=f"Вход {price:.0f}")
-    ax1.scatter([len(plot_df) - 1], [price], color=pc, s=120, zorder=5, edgecolors="white", linewidths=1.5)
-
-    ax1.set_title(
-        f"{symbol}  {timeframe}   {direction_ru}",
-        color=pc,
-        fontsize=16,
-        fontweight="bold",
-        pad=12,
-    )
-    ax1.legend(loc="upper left", fontsize=8, facecolor="#1a1a22", edgecolor="#333", labelcolor="white")
-    ax1.tick_params(colors="#aaa")
-    ax1.spines["bottom"].set_color("#333")
-    ax1.spines["top"].set_color("#333")
-    ax1.spines["left"].set_color("#333")
-    ax1.spines["right"].set_color("#333")
-    ax1.yaxis.label.set_color("#aaa")
-    ax1.grid(True, alpha=0.15, color="#444")
-
-    # Большая метка направления
-    ax1.text(
-        0.98,
-        0.95,
-        direction_ru,
-        transform=ax1.transAxes,
-        fontsize=22,
-        fontweight="bold",
-        color=pc,
-        ha="right",
-        va="top",
-        bbox=dict(boxstyle="round,pad=0.4", facecolor="#0d0d12", edgecolor=pc, alpha=0.9),
-    )
-
-    # RSI
-    if "rsi" in plot_df.columns:
-        ax2.plot(x, plot_df["rsi"], color="#ab47bc", linewidth=1.3)
-        ax2.axhline(70, color="#ff1744", linestyle="--", alpha=0.5, linewidth=0.8)
-        ax2.axhline(30, color="#00e676", linestyle="--", alpha=0.5, linewidth=0.8)
-        ax2.axhline(50, color="#555", linestyle=":", alpha=0.4)
-        ax2.set_ylim(0, 100)
-        ax2.set_ylabel("RSI", color="#aaa")
-    ax2.tick_params(colors="#aaa")
-    for spine in ax2.spines.values():
+    ax1.scatter([len(plot_df) - 1], [price], color=pc, s=120, zorder=6, edgecolors="white", linewidths=1.2, label="Entry")
+    ax1.axhline(price, color="white", linestyle="-", linewidth=0.8, alpha=0.35)
+    ax1.text(0.98, 0.95, direction_ru, transform=ax1.transAxes, fontsize=22, fontweight="bold",
+             color=direction_color, ha="right", va="top",
+             bbox=dict(boxstyle="round,pad=0.35", facecolor="#1a1a24", edgecolor=direction_color, alpha=0.92))
+    ax1.set_title(f"{symbol}  {timeframe}  |  {side}  |  {direction_ru}  |  {signal.get('strategy', '')}",
+                  color="white", fontsize=12, pad=10)
+    ax1.tick_params(colors="#aaaaaa")
+    ax1.legend(loc="upper left", fontsize=7.5, facecolor="#1a1a24", edgecolor="#444", labelcolor="white")
+    ax1.grid(True, alpha=0.15, color="white")
+    for spine in ax1.spines.values():
         spine.set_color("#333")
-    ax2.grid(True, alpha=0.15, color="#444")
 
+    if "rsi" in plot_df.columns:
+        ax2.plot(x, plot_df["rsi"], color="#e040fb", linewidth=1.3)
+        ax2.axhline(70, color="#ef5350", linestyle="--", linewidth=0.8, alpha=0.7)
+        ax2.axhline(30, color="#26a69a", linestyle="--", linewidth=0.8, alpha=0.7)
+        ax2.axhline(50, color="#888", linestyle=":", linewidth=0.7, alpha=0.5)
+        ax2.set_ylim(0, 100)
+        ax2.set_ylabel("RSI", color="#aaaaaa", fontsize=9)
+        ax2.tick_params(colors="#aaaaaa")
+        ax2.grid(True, alpha=0.15, color="white")
+        for spine in ax2.spines.values():
+            spine.set_color("#333")
+
+    step = max(1, len(plot_df) // 6)
+    ax2.set_xticks(x[::step])
+    ax2.set_xticklabels([plot_df.index[i].strftime("%m-%d %H:%M") for i in range(0, len(plot_df), step)],
+                        rotation=30, ha="right", fontsize=8, color="#aaaaaa")
     plt.tight_layout()
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=120, facecolor=fig.get_facecolor(), edgecolor="none")
+    fig.savefig(buf, format="png", dpi=130, facecolor=fig.get_facecolor(), edgecolor="none")
     plt.close(fig)
     buf.seek(0)
     return buf
 
 
-def calc_levels(price: float, side: str, atr: Optional[float] = None):
-    """SL / TP1 / TP2 по ATR или % fallback."""
+def calc_levels(price: float, side: str, atr: Optional[float]):
     if atr and atr > 0:
         if side == "LONG":
             sl = price - config.ATR_SL_MULT * atr
@@ -133,59 +104,50 @@ def calc_levels(price: float, side: str, atr: Optional[float] = None):
             sl = price + config.ATR_SL_MULT * atr
             tp1 = price - config.ATR_TP1_MULT * atr
             tp2 = price - config.ATR_TP2_MULT * atr
-        return sl, tp1, tp2, "ATR"
-    # fallback %
-    pct_sl = 0.012
-    pct_tp1 = 0.016
-    pct_tp2 = 0.024
-    if side == "LONG":
-        sl = price * (1 - pct_sl)
-        tp1 = price * (1 + pct_tp1)
-        tp2 = price * (1 + pct_tp2)
+        method = f"ATR(14) x {config.ATR_SL_MULT}  ·  {atr:,.2f}"
     else:
-        sl = price * (1 + pct_sl)
-        tp1 = price * (1 - pct_tp1)
-        tp2 = price * (1 - pct_tp2)
-    return sl, tp1, tp2, "%"
+        if side == "LONG":
+            sl, tp1, tp2 = price * 0.985, price * 1.02, price * 1.035
+        else:
+            sl, tp1, tp2 = price * 1.015, price * 0.98, price * 0.965
+        method = "fixed %"
+    return sl, tp1, tp2, method
 
 
 def calc_position_size(price: float, sl: float) -> dict:
     us = user_settings.load()
     deposit = float(us.get("deposit", config.DEFAULT_DEPOSIT_USDT))
     risk_pct = float(us.get("risk_percent", config.RISK_PERCENT))
-    risk_usd = deposit * (risk_pct / 100.0)
-    dist = abs(price - sl)
-    if dist <= 0:
-        size_coins = 0.0
-    else:
-        size_coins = risk_usd / dist
-    size_usd = size_coins * price
+    risk_usd = deposit * (risk_pct / 100)
+    stop_dist = abs(price - sl)
+    if stop_dist <= 0:
+        return {"risk_usd": risk_usd, "size_coins": 0, "size_usd": 0, "deposit": deposit, "risk_percent": risk_pct}
+    size_coins = risk_usd / stop_dist
     return {
+        "risk_usd": round(risk_usd, 2),
+        "size_coins": round(size_coins, 6),
+        "size_usd": round(size_coins * price, 2),
         "deposit": deposit,
         "risk_percent": risk_pct,
-        "risk_usd": round(risk_usd, 2),
-        "size_usd": round(size_usd, 2),
-        "size_coins": round(size_coins, 6),
     }
 
 
 def format_signal(symbol: str, timeframe: str, signal: dict) -> str:
-    """Красивый текст сигнала с точками входа/выхода."""
-    side = signal.get("side", "LONG")
+    side = signal["side"]
     is_long = side == "LONG"
     price = float(signal["price"])
-    strategy = signal.get("strategy", "?")
-    reason = signal.get("reason", "")
-    mtf = signal.get("mtf")
-    regime = signal.get("regime")
-    strength = signal.get("strength", "СРЕДНИЙ")
+    strategy = signal["strategy"]
+    reason = signal["reason"]
+    regime = signal.get("regime", "")
+    mtf = signal.get("mtf_confirm", False)
+    strength = signal.get("strength", "MEDIUM")
     confluence = signal.get("confluence", 1)
 
-    header = "🟢  LONG  ·  ПОКУПКА" if is_long else "🔴  SHORT  ·  ПРОДАЖА"
-    action = "Buy / Купить" if is_long else "Sell / Продать"
-    arrow = "▲" if is_long else "▼"
-    direction_ru = "ВВЕРХ ▲" if is_long else "ВНИЗ ▼"
-    strength_icon = "🔥" if strength == "СИЛЬНЫЙ" else "⚡"
+    header = "LONG BUY" if is_long else "SHORT SELL"
+    action = "Buy" if is_long else "Sell"
+    arrow = "UP" if is_long else "DOWN"
+    direction_ru = "UP" if is_long else "DOWN"
+    strength_icon = "STRONG" if strength == "STRONG" or strength == "SILNIY" else "MED"
 
     atr = signal.get("atr")
     sl, tp1, tp2, method = calc_levels(price, side, atr)
@@ -195,61 +157,45 @@ def format_signal(symbol: str, timeframe: str, signal: dict) -> str:
     pos = calc_position_size(price, sl)
 
     extras = "\n".join(f"  {k}:  <code>{v}</code>" for k, v in (signal.get("extra") or {}).items())
-    quality_bits = [f"{strength_icon} {strength}", f"согласны: {confluence}"]
+    quality_bits = [f"{strength_icon} {strength}", f"agree: {confluence}"]
     if mtf:
-        quality_bits.append("MTF ✓")
+        quality_bits.append("MTF OK")
     if regime:
         quality_bits.append(regime)
     quality_str = " · ".join(quality_bits)
     now = datetime.now(timezone.utc).strftime("%d.%m.%Y  %H:%M UTC")
 
-    exit_hint = (
-        "Выход в прибыль: частично на TP1, остаток на TP2.\n"
-        "Если цена идёт против — выход по Stop-Loss (ограничение убытка)."
-    )
-
     return f"""<b>{header}</b>
 
 {arrow}  <b>{symbol}</b>    ·    <code>{timeframe}</code>
-Стратегия:  <b>{strategy}</b>
-Качество:  <b>{quality_str}</b>
+Strategy:  <b>{strategy}</b>
+Quality:  <b>{quality_str}</b>
 
-📈  <b>НАПРАВЛЕНИЕ РЫНКА:</b>  <b>{direction_ru}</b>
+DIRECTION:  <b>{direction_ru}</b>
 
-📍  <b>ТОЧКА ВХОДА</b>
-<code>{price:,.2f}</code>
+ENTRY: <code>{price:,.2f}</code>
+TP1: <code>{tp1:,.2f}</code> (+{tp1_pct:.2f}%)
+TP2: <code>{tp2:,.2f}</code> (+{tp2_pct:.2f}%)
+SL: <code>{sl:,.2f}</code> (-{risk_pct:.2f}%)
 
-🚪  <b>ТОЧКИ ВЫХОДА</b>
-• Take-Profit 1:  <code>{tp1:,.2f}</code>    <i>(+{tp1_pct:.2f}%)</i>
-• Take-Profit 2:  <code>{tp2:,.2f}</code>    <i>(+{tp2_pct:.2f}%)</i>
+RR ~ 1:1.3 / 1:2 | {method}
 
-🛡  <b>STOP-LOSS</b> (если пойдёт против)
-<code>{sl:,.2f}</code>    <i>(−{risk_pct:.2f}%)</i>
+Position (risk {pos['risk_percent']}% of {pos['deposit']:.0f} USDT)
+Risk: <code>{pos['risk_usd']}</code> USDT
+Size: <code>{pos['size_usd']}</code> USDT ~ <code>{pos['size_coins']}</code>
+Leverage up to <b>{config.MAX_LEVERAGE_HINT}x</b>
 
-📊  R:R  ≈  <b>1:1.3</b>  /  <b>1:2</b>
-Метод уровней:  {method}
+Steps:
+1. Open OKX / Bybit / Binance
+2. Pair <code>{symbol}</code>
+3. Entry near <code>{price:,.2f}</code>
+4. Press <b>{action}</b>
+5. Set SL <code>{sl:,.2f}</code>
+6. TP1 50%, TP2 rest
 
-📐  <b>Размер позиции</b> (риск {pos['risk_percent']}% от {pos['deposit']:.0f} USDT)
-Риск:  <code>{pos['risk_usd']}</code> USDT
-Объём:  <code>{pos['size_usd']}</code> USDT  ≈  <code>{pos['size_coins']}</code>
-Плечо:  до <b>{config.MAX_LEVERAGE_HINT}x</b>
-
-📋  <b>Что сделать</b>
-1. Открой  <b>OKX / Bybit / Binance</b>
-2. Пара  <code>{symbol}</code>
-3. Вход по рынку или лимитом около  <code>{price:,.2f}</code>
-4. Нажми  <b>{action}</b>
-5. Сразу поставь SL  <code>{sl:,.2f}</code>
-6. TP1  <code>{tp1:,.2f}</code> — закрой 50%
-7. TP2  <code>{tp2:,.2f}</code> — закрой остаток (SL в безубыток)
-
-{exit_hint}
-
-📌  <b>Почему сигнал</b>
-{reason}
+Why: {reason}
 {extras}
 
-⚠️  <i>Убыточные сделки бывают. Стоп обязателен.
-Не финансовая рекомендация.</i>
+Not financial advice. Always use stop-loss.
 
 <code>{now}</code>"""
