@@ -43,7 +43,7 @@ SUPERTREND_PERIOD = 10
 SUPERTREND_MULTIPLIER = 3.0
 
 ADX_PERIOD = 14
-ADX_TREND_MIN = 25       # жёстче: ниже 25 = флэт
+ADX_TREND_MIN = 25
 ADX_STRONG = 30
 
 ATR_PERIOD = 14
@@ -53,16 +53,16 @@ ATR_TP2_MULT = 3.0
 
 OHLCV_LIMIT = 250
 
-# === Фильтры качества (максимально жёсткие) ===
+# === Фильтры качества ===
 REQUIRE_MTF_CONFIRM = True
 REQUIRE_TREND_FILTER = True
 SKIP_FLAT_MARKET = True
-MIN_VOLUME_RATIO = 1.0           # объём >= средней
-MIN_STRATEGIES_AGREE = 2         # минимум 2 стратегии в одну сторону
-HIGH_CONFIDENCE_ONLY = True      # только сильные сигналы
+MIN_VOLUME_RATIO = 1.0
+MIN_STRATEGIES_AGREE = 2
+HIGH_CONFIDENCE_ONLY = True
 
 # === Риск ===
-RISK_PERCENT = 0.75              # чуть консервативнее
+RISK_PERCENT = 0.75
 DEFAULT_DEPOSIT_USDT = 1000
 MAX_LEVERAGE_HINT = 5
 SIGNAL_COOLDOWN_MINUTES = 60
