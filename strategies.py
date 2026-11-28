@@ -287,7 +287,7 @@ def signal_volume_momentum(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
     prev, curr = _last_two(df)
     if prev is None or len(df) < 10:
         return None
-    = float(curr["volume"])
+    vol = float(curr["volume"])
     vol_ma = float(curr["vol_ma"]) if pd.notna(curr.get("vol_ma")) else 0
     mom = float(curr["mom"]) if pd.notna(curr.get("mom")) else 0
     price = float(curr["close"])
