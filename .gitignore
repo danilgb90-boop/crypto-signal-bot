@@ -1,0 +1,12 @@
+.env
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.signal_stats.json
+signal_stats.json
+user_settings.json
+.DS_Store
+*.log
+.idea/
+.vscode/
