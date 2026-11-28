@@ -13,6 +13,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY bot.py strategies.py config.py user_settings.py ./
+COPY bot.py strategies.py config.py user_settings.py charting.py ./
 
 CMD ["python", "bot.py"]
